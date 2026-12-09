@@ -1,0 +1,22 @@
+{
+  "name": "real-estate-notebook",
+  "version": "1.0.0",
+  "description": "Bangla Real Estate Notebook & Property Manager (Mobile + Laptop)",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently \"node --no-warnings server/index.js\" \"vite\"",
+    "build": "vite build",
+    "start": "node --no-warnings server/index.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.4.1",
+    "concurrently": "^9.1.2",
+    "vite": "^6.3.5"
+  }
+}
