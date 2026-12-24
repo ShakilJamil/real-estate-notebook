@@ -85,15 +85,27 @@ try {
   assert.equal(regARes.status, 201);
   const regA = await regARes.json();
   assert.ok(regA.token);
-  // Fresh site: ZERO demo data!
-  assert.equal(regA.buyers.length, 0);
-  assert.equal(regA.sellers.length, 0);
-  assert.equal(regA.purchased.length, 0);
+  // New user gets 1 starter demo item in each section
+  assert.equal(regA.buyers.length, 1);
+  assert.equal(regA.sellers.length, 1);
+  assert.equal(regA.purchased.length, 1);
+  assert.equal(regA.buyers[0].is_demo, 1);
 
   const authHeadersA = {
     'Content-Type': 'application/json',
     Authorization: `Bearer ${regA.token}`,
   };
+
+  // User A clears starter demo data
+  const clearARes = await fetch(`${baseUrl}/api/demo/clear`, {
+    method: 'POST',
+    headers: authHeadersA,
+  });
+  assert.equal(clearARes.status, 200);
+  const clearedA = await clearARes.json();
+  assert.equal(clearedA.buyers.length, 0);
+  assert.equal(clearedA.sellers.length, 0);
+  assert.equal(clearedA.purchased.length, 0);
 
   // Register User B
   const regBRes = await fetch(`${baseUrl}/api/auth/register`, {
@@ -177,12 +189,13 @@ try {
   });
   assert.equal(createPurchasedRes.status, 201);
 
-  // User B must STILL see 0 records and User B's own site title (NOT User A's)
+  // User B must STILL see only their own 1 starter demo record per section and User B's own site title (NOT User A's)
   const bootBRes = await fetch(`${baseUrl}/api/bootstrap`, { headers: authHeadersB });
   const bootB = await bootBRes.json();
-  assert.equal(bootB.buyers.length, 0);
-  assert.equal(bootB.sellers.length, 0);
-  assert.equal(bootB.purchased.length, 0);
+  assert.equal(bootB.buyers.length, 1);
+  assert.equal(bootB.sellers.length, 1);
+  assert.equal(bootB.purchased.length, 1);
+  assert.equal(bootB.buyers[0].is_demo, 1);
   assert.equal(bootB.settings.app_title, 'ভূমি ও প্রপার্টি নোটবুক');
 
   // User B cannot delete User A's buyer

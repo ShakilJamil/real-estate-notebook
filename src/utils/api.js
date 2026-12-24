@@ -86,6 +86,7 @@ export const api = {
 
   updateSettings: (payload) =>
     request('/api/settings', { method: 'PUT', body: JSON.stringify(payload) }),
+  clearDemo: () => request('/api/demo/clear', { method: 'POST' }),
 
   downloadBackup: async () => {
     const data = await request('/api/backup');

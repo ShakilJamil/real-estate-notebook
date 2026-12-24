@@ -9,6 +9,7 @@ import {
   Smartphone,
   LogOut,
   UserCheck,
+  Trash2,
 } from 'lucide-react';
 import { api, setStoredPin } from '../utils/api.js';
 import { toBanglaDigits } from '../utils/formatters.js';
@@ -76,6 +77,16 @@ export default function SettingsModal({
       alert(err.message || 'ব্যাকআপ ফাইল পড়া যায়নি।');
     } finally {
       e.target.value = '';
+    }
+  }
+
+  async function handleClearDemo() {
+    try {
+      const data = await api.clearDemo();
+      onDataReplaced(data);
+      setStatusMsg('নমুনা (ডেমো) ডাটা মুছে ফেলা হয়েছে। আপনার নিজস্ব ডাটা সুরক্ষিত আছে।');
+    } catch (err) {
+      alert(err.message);
     }
   }
 
@@ -218,6 +229,13 @@ export default function SettingsModal({
                 onClick={() => restoreRef.current?.click()}
               >
                 <Upload size={16} /> পুরনো ব্যাকআপ রিস্টোর করুন
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger-outline"
+                onClick={handleClearDemo}
+              >
+                <Trash2 size={16} /> শুধু নমুনা (ডেমো) ডাটা মুছুন
               </button>
               <input
                 ref={restoreRef}

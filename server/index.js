@@ -13,6 +13,7 @@ import {
   deleteSession,
   getUserSettings,
   updateUserSettings,
+  clearDemoDataForUser,
 } from './db.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -545,6 +546,11 @@ app.put('/api/settings', requireAuth, requirePinIfEnabled, (req, res) => {
     has_pin: Boolean(updated.pin_code),
     pin_code: '',
   });
+});
+
+app.post('/api/demo/clear', requireAuth, requirePinIfEnabled, (req, res) => {
+  clearDemoDataForUser(req.user.id);
+  res.json(getBootstrapData(req.user));
 });
 
 function embedUploadAsDataUrl(url) {

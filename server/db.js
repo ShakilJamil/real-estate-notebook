@@ -107,15 +107,15 @@ function ensureColumn(table, column, definition) {
   }
 }
 
-// Migrate existing databases cleanly and remove all demo data so every user starts fresh
+// Migrate existing databases cleanly and remove only orphaned legacy demo rows (without user_id)
 ensureColumn('buyers', 'user_id', 'INTEGER REFERENCES users(id) ON DELETE CASCADE');
 ensureColumn('sellers', 'user_id', 'INTEGER REFERENCES users(id) ON DELETE CASCADE');
 ensureColumn('purchased_properties', 'user_id', 'INTEGER REFERENCES users(id) ON DELETE CASCADE');
 
 db.exec(`
-  DELETE FROM buyers WHERE is_demo = 1;
-  DELETE FROM sellers WHERE is_demo = 1;
-  DELETE FROM purchased_properties WHERE is_demo = 1;
+  DELETE FROM buyers WHERE user_id IS NULL AND is_demo = 1;
+  DELETE FROM sellers WHERE user_id IS NULL AND is_demo = 1;
+  DELETE FROM purchased_properties WHERE user_id IS NULL AND is_demo = 1;
 `);
 
 export const DEFAULT_USER_SETTINGS = {
@@ -198,7 +198,76 @@ export function createUser({ identifier, display_name, phone = '', password }) {
     pin_code: '',
   });
 
+  seedStarterDemoForUser(userId);
+
   return getUserById(userId);
+}
+
+export function seedStarterDemoForUser(userId) {
+  const now = new Date().toISOString();
+
+  db.prepare(`
+    INSERT INTO buyers (user_id, name, phone, address, property_type, preferred_district, preferred_area, budget, photo_url, notes, is_demo, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, 1, ?, ?)
+  `).run(
+    userId,
+    'নমুনা ক্রেতা: মোঃ রফিকুল ইসলাম',
+    '01711-223344',
+    'বাড়ি-১২, রোড-৪, মিরপুর-১০, ঢাকা',
+    'ফ্ল্যাট',
+    'ঢাকা',
+    'উত্তরা সেক্টর-১০',
+    8500000,
+    'এটি একটি নমুনা তথ্য। ক্রেতা ৩ বেডরুমের দক্ষিণমুখী ফ্ল্যাট খুঁজছেন। চাইলে এডিট বা মুছে ফেলতে পারেন।',
+    now,
+    now
+  );
+
+  db.prepare(`
+    INSERT INTO sellers (user_id, seller_name, seller_phone, seller_address, seller_photo_url, property_type, property_district, property_area, property_address, property_photos_json, asking_price, property_size, notes, is_demo, created_at, updated_at)
+    VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, '[]', ?, ?, ?, 1, ?, ?)
+  `).run(
+    userId,
+    'নমুনা বিক্রেতা: হাজী আব্দুল করিম',
+    '01715-445566',
+    'সেক্টর-১১, উত্তরা, ঢাকা',
+    'ফ্ল্যাট',
+    'ঢাকা',
+    'উত্তরা সেক্টর-১০',
+    'রোড-৭, প্লট-২৪, সেক্টর-১০, উত্তরা',
+    8200000,
+    '১৫০০ বর্গফুট (৩ বেড + গ্যারেজ)',
+    'এটি একটি নমুনা বিক্রেতা তথ্য। এখানে বিক্রেতা ও জমি/ফ্ল্যাটের ছবি যোগ করতে পারবেন।',
+    now,
+    now
+  );
+
+  db.prepare(`
+    INSERT INTO purchased_properties (user_id, title, property_type, district, area, address, house_number, deed_number, khatian_dag, purchase_date, purchase_price, property_size, photos_json, notes, is_demo, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, 1, ?, ?)
+  `).run(
+    userId,
+    'নমুনা সম্পত্তি: মিরপুর-১২ ফ্ল্যাট',
+    'ফ্ল্যাট',
+    'ঢাকা',
+    'মিরপুর-১২',
+    'ব্লক-ডি, রোড-৬, পল্লবী, মিরপুর-১২',
+    'বাড়ি-১৮/এ (ফ্ল্যাট ৪বি)',
+    'দলিল নং-৪৮২৯/২০২৩',
+    'আরএস খতিয়ান-৪১২, দাগ-৯০৮',
+    '2023-11-15',
+    6800000,
+    '১২৮০ বর্গফুট',
+    'এটি একটি নমুনা তথ্য। জেলা ও এলাকা অনুযায়ী নিজের ক্রয়কৃত জমি/ফ্ল্যাট এবং দলিল নম্বর এখানে সংরক্ষণ করুন।',
+    now,
+    now
+  );
+}
+
+export function clearDemoDataForUser(userId) {
+  db.prepare('DELETE FROM buyers WHERE user_id = ? AND is_demo = 1').run(userId);
+  db.prepare('DELETE FROM sellers WHERE user_id = ? AND is_demo = 1').run(userId);
+  db.prepare('DELETE FROM purchased_properties WHERE user_id = ? AND is_demo = 1').run(userId);
 }
 
 export function getUserById(id) {
