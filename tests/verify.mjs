@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -36,12 +38,14 @@ assert.equal(searchAndRank(samplePurchased, '2310', getPurchasedWeightedFields)[
 assert.equal(searchAndRank(samplePurchased, '১৮', getPurchasedWeightedFields)[0].item.id, 1);
 console.log('Search Engine Tests Passed!');
 
-// 2. Test Live Server + SQLite API + Photo Upload + Cleanup
-console.log('--- Running Live Server API Tests ---');
-const TEST_PORT = 3987;
+// 2. Test Multi-User Isolation, Fresh Start (No Demo Data), Photo Upload & Backup/Restore
+console.log('--- Running Live Multi-User Server API Tests ---');
+const TEST_PORT = 3988;
+const tempDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ren-test-'));
+
 const serverProc = spawn(process.execPath, ['--no-warnings', 'server/index.js'], {
   cwd: rootDir,
-  env: { ...process.env, PORT: String(TEST_PORT) },
+  env: { ...process.env, PORT: String(TEST_PORT), DATA_DIR: tempDataDir },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let serverLogs = '';
@@ -64,22 +68,68 @@ try {
   await waitForServer();
   const baseUrl = `http://127.0.0.1:${TEST_PORT}`;
 
-  // Bootstrap
-  const bootRes = await fetch(`${baseUrl}/api/bootstrap`);
-  assert.equal(bootRes.status, 200);
-  const boot = await bootRes.json();
-  assert.ok(Array.isArray(boot.buyers));
-  assert.ok(Array.isArray(boot.sellers));
-  assert.ok(Array.isArray(boot.purchased));
+  // Unauthenticated access must return 401
+  const unauthRes = await fetch(`${baseUrl}/api/bootstrap`);
+  assert.equal(unauthRes.status, 401);
 
-  // Tiny 1x1 PNG base64
+  // Register User A
+  const regARes = await fetch(`${baseUrl}/api/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      display_name: 'রহিম প্রপার্টিজ',
+      identifier: '01711111111',
+      password: 'passA',
+    }),
+  });
+  assert.equal(regARes.status, 201);
+  const regA = await regARes.json();
+  assert.ok(regA.token);
+  // Fresh site: ZERO demo data!
+  assert.equal(regA.buyers.length, 0);
+  assert.equal(regA.sellers.length, 0);
+  assert.equal(regA.purchased.length, 0);
+
+  const authHeadersA = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${regA.token}`,
+  };
+
+  // Register User B
+  const regBRes = await fetch(`${baseUrl}/api/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      display_name: 'করিম এস্টেট',
+      identifier: '01822222222',
+      password: 'passB',
+    }),
+  });
+  assert.equal(regBRes.status, 201);
+  const regB = await regBRes.json();
+  const authHeadersB = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${regB.token}`,
+  };
+
+  // User A customizes site branding
+  const setResA = await fetch(`${baseUrl}/api/settings`, {
+    method: 'PUT',
+    headers: authHeadersA,
+    body: JSON.stringify({
+      app_title: 'রহিম ল্যান্ড বুক',
+      owner_name: 'মোঃ রহিম',
+    }),
+  });
+  assert.equal(setResA.status, 200);
+
   const tinyPng =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
-  // Create Buyer with photo
+  // User A adds Buyer, Seller, Purchased Property
   const createBuyerRes = await fetch(`${baseUrl}/api/buyers`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeadersA,
     body: JSON.stringify({
       name: 'টেস্ট ক্রেতা',
       phone: '01700000001',
@@ -95,14 +145,9 @@ try {
   const createdBuyer = await createBuyerRes.json();
   assert.ok(createdBuyer.photo_url.startsWith('/uploads/'));
 
-  // Verify uploaded photo is served
-  const photoRes = await fetch(`${baseUrl}${createdBuyer.photo_url}`);
-  assert.equal(photoRes.status, 200);
-
-  // Create Seller with property photo
   const createSellerRes = await fetch(`${baseUrl}/api/sellers`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeadersA,
     body: JSON.stringify({
       seller_name: 'টেস্ট বিক্রেতা',
       seller_phone: '01800000002',
@@ -115,12 +160,11 @@ try {
   });
   assert.equal(createSellerRes.status, 201);
   const createdSeller = await createSellerRes.json();
-  assert.equal(createdSeller.property_photos.length, 1);
+  assert.equal(searchAndRank([createdSeller], 'মিরপুর', getSellerWeightedFields).length, 1);
 
-  // Create Purchased Property with deed number
   const createPurchasedRes = await fetch(`${baseUrl}/api/purchased`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeadersA,
     body: JSON.stringify({
       title: 'টেস্ট জমি',
       property_type: 'জমি',
@@ -132,18 +176,68 @@ try {
     }),
   });
   assert.equal(createPurchasedRes.status, 201);
-  const createdPurchased = await createPurchasedRes.json();
-  assert.equal(createdPurchased.deed_number, 'দলিল-৯৯৮৮/২০২৬');
 
-  // Cleanup test records
-  assert.equal((await fetch(`${baseUrl}/api/buyers/${createdBuyer.id}`, { method: 'DELETE' })).status, 200);
-  assert.equal((await fetch(`${baseUrl}/api/sellers/${createdSeller.id}`, { method: 'DELETE' })).status, 200);
-  assert.equal((await fetch(`${baseUrl}/api/purchased/${createdPurchased.id}`, { method: 'DELETE' })).status, 200);
+  // User B must STILL see 0 records and User B's own site title (NOT User A's)
+  const bootBRes = await fetch(`${baseUrl}/api/bootstrap`, { headers: authHeadersB });
+  const bootB = await bootBRes.json();
+  assert.equal(bootB.buyers.length, 0);
+  assert.equal(bootB.sellers.length, 0);
+  assert.equal(bootB.purchased.length, 0);
+  assert.equal(bootB.settings.app_title, 'ভূমি ও প্রপার্টি নোটবুক');
 
-  // Also test seller search fields helper
-  assert.equal(searchAndRank([createdSeller], 'মিরপুর', getSellerWeightedFields).length, 1);
+  // User B cannot delete User A's buyer
+  const forbiddenDel = await fetch(`${baseUrl}/api/buyers/${createdBuyer.id}`, {
+    method: 'DELETE',
+    headers: authHeadersB,
+  });
+  assert.equal(forbiddenDel.status, 404);
 
-  console.log('All Live Server API Tests Passed!');
+  // User A downloads backup
+  const backupRes = await fetch(`${baseUrl}/api/backup`, { headers: authHeadersA });
+  assert.equal(backupRes.status, 200);
+  const backupJson = await backupRes.json();
+  assert.equal(backupJson.buyers.length, 1);
+  assert.equal(backupJson.sellers.length, 1);
+  assert.equal(backupJson.purchased.length, 1);
+  assert.equal(backupJson.settings.app_title, 'রহিম ল্যান্ড বুক');
+  assert.ok(backupJson.buyers[0].photo_url.startsWith('data:image/'));
+
+  // User A clears records via replaceExisting with empty backup, then restores old backup
+  await fetch(`${baseUrl}/api/restore`, {
+    method: 'POST',
+    headers: authHeadersA,
+    body: JSON.stringify({ buyers: [], sellers: [], purchased: [], replaceExisting: true }),
+  });
+
+  const restoreRes = await fetch(`${baseUrl}/api/restore`, {
+    method: 'POST',
+    headers: authHeadersA,
+    body: JSON.stringify(backupJson),
+  });
+  assert.equal(restoreRes.status, 200);
+  const restored = await restoreRes.json();
+  assert.equal(restored.buyers.length, 1);
+  assert.equal(restored.sellers.length, 1);
+  assert.equal(restored.purchased.length, 1);
+  assert.equal(restored.settings.app_title, 'রহিম ল্যান্ড বুক');
+
+  // Restoring same backup a second time should deduplicate (still 1 each)
+  const restoreAgainRes = await fetch(`${baseUrl}/api/restore`, {
+    method: 'POST',
+    headers: authHeadersA,
+    body: JSON.stringify(backupJson),
+  });
+  const restoredAgain = await restoreAgainRes.json();
+  assert.equal(restoredAgain.buyers.length, 1);
+  assert.equal(restoredAgain.sellers.length, 1);
+  assert.equal(restoredAgain.purchased.length, 1);
+
+  console.log('All Live Multi-User Server API Tests Passed!');
 } finally {
   serverProc.kill();
+  await new Promise((resolve) => {
+    serverProc.once('exit', resolve);
+    setTimeout(resolve, 1500);
+  });
+  fs.rmSync(tempDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }

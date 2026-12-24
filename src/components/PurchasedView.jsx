@@ -466,8 +466,11 @@ export default function PurchasedView({
       {filtered.length === 0 ? (
         <div className="empty-state">
           <Landmark size={40} />
-          <h4>কোনো ক্রয়কৃত সম্পত্তি পাওয়া যায়নি</h4>
-          <p>অন্য জেলা/এলাকা নির্বাচন করুন অথবা নতুন সম্পত্তি যোগ করুন।</p>
+          <h4>{purchased.length === 0 ? 'এখনো কোনো ক্রয়কৃত সম্পত্তি যোগ করা হয়নি' : 'কোনো ক্রয়কৃত সম্পত্তি পাওয়া যায়নি'}</h4>
+          <p>{purchased.length === 0 ? 'আপনার ক্রয়কৃত জমি বা ফ্ল্যাট দলিল নম্বরসহ যোগ করুন।' : 'অন্য জেলা/এলাকা নির্বাচন করুন অথবা নতুন সম্পত্তি যোগ করুন।'}</p>
+          <button type="button" className="btn btn-primary empty-cta-btn" onClick={onAdd}>
+            <Plus size={18} /> নতুন সম্পত্তি যোগ করুন
+          </button>
         </div>
       ) : (
         <div className="cards-grid">

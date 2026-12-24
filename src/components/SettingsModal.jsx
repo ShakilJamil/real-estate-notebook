@@ -5,17 +5,20 @@ import {
   Download,
   Upload,
   Lock,
-  Sparkles,
-  Trash2,
   CheckCircle2,
   Smartphone,
+  LogOut,
+  UserCheck,
 } from 'lucide-react';
 import { api, setStoredPin } from '../utils/api.js';
+import { toBanglaDigits } from '../utils/formatters.js';
 
 export default function SettingsModal({
+  user,
   settings,
   canInstall,
   onInstallApp,
+  onLogout,
   onClose,
   onSettingsUpdated,
   onDataReplaced,
@@ -28,6 +31,7 @@ export default function SettingsModal({
     pin_code: '',
     clear_pin: false,
   });
+  const [replaceOnRestore, setReplaceOnRestore] = useState(false);
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const restoreRef = useRef(null);
@@ -44,7 +48,7 @@ export default function SettingsModal({
         setStoredPin(form.pin_code);
       }
       onSettingsUpdated(updated);
-      setStatusMsg('সেটিংস সফলভাবে সংরক্ষণ হয়েছে!');
+      setStatusMsg('আপনার সাইটের সেটিংস সফলভাবে সংরক্ষণ হয়েছে!');
       setForm((f) => ({ ...f, pin_code: '', clear_pin: false }));
     } catch (err) {
       alert(err.message);
@@ -59,9 +63,15 @@ export default function SettingsModal({
     try {
       const text = await file.text();
       const json = JSON.parse(text);
-      const data = await api.restoreBackup(json);
+      const data = await api.restoreBackup({
+        ...json,
+        replaceExisting: replaceOnRestore,
+      });
       onDataReplaced(data);
-      setStatusMsg('ব্যাকআপ ডাটা সফলভাবে যুক্ত হয়েছে!');
+      const s = data.summary || {};
+      setStatusMsg(
+        `ব্যাকআপ রিস্টোর সম্পন্ন! যোগ হয়েছে: ক্রেতা ${toBanglaDigits(s.buyersAdded || 0)} জন, বিক্রেতা ${toBanglaDigits(s.sellersAdded || 0)} জন, সম্পত্তি ${toBanglaDigits(s.purchasedAdded || 0)} টি।`
+      );
     } catch (err) {
       alert(err.message || 'ব্যাকআপ ফাইল পড়া যায়নি।');
     } finally {
@@ -69,33 +79,37 @@ export default function SettingsModal({
     }
   }
 
-  async function handleDemo(action) {
-    try {
-      const data = action === 'load' ? await api.loadDemo() : await api.clearDemo();
-      onDataReplaced(data);
-      setStatusMsg(action === 'load' ? 'ডেমো ডাটা লোড হয়েছে।' : 'ডেমো ডাটা মুছে ফেলা হয়েছে।');
-    } catch (err) {
-      alert(err.message);
-    }
-  }
-
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card modal-lg" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h3>সেটিংস, ব্র্যান্ডিং ও ডাটাবেজ ব্যাকআপ</h3>
+          <h3>সেটিংস, অ্যাকাউন্ট ও ডাটাবেজ ব্যাকআপ</h3>
           <button type="button" className="icon-btn" onClick={onClose}>
             <X size={20} />
           </button>
         </div>
 
         <div className="modal-body">
+          {/* Active User Account Banner */}
+          <div className="account-info-banner">
+            <div className="account-meta">
+              <UserCheck size={20} />
+              <div>
+                <strong>{user?.display_name}</strong>
+                <small>লগইন আইডি: {user?.username}</small>
+              </div>
+            </div>
+            <button type="button" className="btn btn-danger-outline" onClick={onLogout}>
+              <LogOut size={15} /> লগআউট
+            </button>
+          </div>
+
           <div className="storage-info-banner">
             <Database size={20} />
             <div>
-              <strong>সেন্ট্রাল ডাটাবেজ স্টোরেজ সক্রিয় (SQLite + ছবি স্টোরেজ)</strong>
+              <strong>ব্যক্তিগত ডাটাবেজ স্টোরেজ সক্রিয়</strong>
               <p>
-                আপনি মোবাইল এবং ল্যাপটপ উভয় ডিভাইস থেকে একই লিংকে লগইন করে তাৎক্ষণিক সব ছবি, ক্রেতা-বিক্রেতা ও দলিলের তথ্য সিঙ্ক অবস্থায় পাবেন।
+                আপনার সব তথ্য, ছবি ও সেটিংস শুধু আপনার এই অ্যাকাউন্টের জন্য আলাদাভাবে সংরক্ষিত। মোবাইল ও ল্যাপটপ থেকে একই আইডি দিয়ে লগইন করলে সব তথ্য সিঙ্ক অবস্থায় পাবেন।
               </p>
             </div>
           </div>
@@ -107,7 +121,7 @@ export default function SettingsModal({
           )}
 
           <form onSubmit={handleSave} className="form-grid">
-            <div className="form-section-title form-full">হোয়াইট-লেবেল ব্র্যান্ডিং (গ্রাহকের নামে সেট করুন)</div>
+            <div className="form-section-title form-full">আপনার নিজস্ব সাইটের তথ্য ও ব্র্যান্ডিং</div>
 
             <div className="form-field">
               <label className="field-label">সাইটের নাম / শিরোনাম</label>
@@ -146,7 +160,7 @@ export default function SettingsModal({
             </div>
 
             <div className="form-section-title form-full">
-              <Lock size={14} className="inline-icon" /> নিরাপত্তা পিন লক (ঐচ্ছিক)
+              <Lock size={14} className="inline-icon" /> অতিরিক্ত পিন লক (ঐচ্ছিক)
             </div>
 
             <div className="form-field">
@@ -177,7 +191,7 @@ export default function SettingsModal({
 
             <div className="form-full">
               <button type="submit" className="btn btn-primary" disabled={saving}>
-                {saving ? 'সংরক্ষণ হচ্ছে...' : 'ব্র্যান্ডিং ও সেটিংস সেভ করুন'}
+                {saving ? 'সংরক্ষণ হচ্ছে...' : 'সাইটের তথ্য ও সেটিংস সেভ করুন'}
               </button>
             </div>
           </form>
@@ -185,7 +199,10 @@ export default function SettingsModal({
           <hr className="divider" />
 
           <div className="backup-section">
-            <h4>ব্যাকআপ ও ডেমো ডাটা নিয়ন্ত্রণ</h4>
+            <h4>ব্যাকআপ ও পুরনো তথ্য পুনরুদ্ধার</h4>
+            <p className="backup-hint">
+              ব্যাকআপ ফাইলে শুধু আপনার অ্যাকাউন্টের সব ক্রেতা, বিক্রেতা, ক্রয়কৃত সম্পত্তি, ছবি এবং আপনার সাইটের নাম/তথ্য সংরক্ষিত হয়। যেকোনো সময় ফাইলটি রিস্টোর করে আপনার আগের সব তথ্য ফিরে পাবেন।
+            </p>
             <div className="backup-actions">
               <button
                 type="button"
@@ -197,10 +214,10 @@ export default function SettingsModal({
 
               <button
                 type="button"
-                className="btn btn-secondary"
+                className="btn btn-primary"
                 onClick={() => restoreRef.current?.click()}
               >
-                <Upload size={16} /> ব্যাকআপ রিস্টোর করুন
+                <Upload size={16} /> পুরনো ব্যাকআপ রিস্টোর করুন
               </button>
               <input
                 ref={restoreRef}
@@ -209,23 +226,15 @@ export default function SettingsModal({
                 onChange={handleRestoreFile}
                 hidden
               />
-
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => handleDemo('load')}
-              >
-                <Sparkles size={16} /> ডেমো ডাটা যোগ
-              </button>
-
-              <button
-                type="button"
-                className="btn btn-danger-outline"
-                onClick={() => handleDemo('clear')}
-              >
-                <Trash2 size={16} /> শুধু ডেমো ডাটা মুছুন
-              </button>
             </div>
+            <label className="checkbox-label restore-option">
+              <input
+                type="checkbox"
+                checked={replaceOnRestore}
+                onChange={(e) => setReplaceOnRestore(e.target.checked)}
+              />
+              রিস্টোর করার সময় বর্তমান ডাটা মুছে শুধু ব্যাকআপের পুরনো ডাটা রাখুন (টিক না দিলে ডুপ্লিকেট বাদ দিয়ে আগের ডাটার সাথে যোগ হবে)
+            </label>
           </div>
 
           <hr className="divider" />

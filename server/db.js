@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,13 +19,31 @@ db.exec(`
   PRAGMA journal_mode = WAL;
   PRAGMA foreign_keys = ON;
 
-  CREATE TABLE IF NOT EXISTS settings (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
+  CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT UNIQUE NOT NULL,
+    display_name TEXT NOT NULL,
+    phone TEXT DEFAULT '',
+    password_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS sessions (
+    token TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS user_settings (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    PRIMARY KEY (user_id, key)
   );
 
   CREATE TABLE IF NOT EXISTS buyers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     phone TEXT NOT NULL,
     address TEXT DEFAULT '',
@@ -41,6 +60,7 @@ db.exec(`
 
   CREATE TABLE IF NOT EXISTS sellers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
     seller_name TEXT NOT NULL,
     seller_phone TEXT NOT NULL,
     seller_address TEXT DEFAULT '',
@@ -60,6 +80,7 @@ db.exec(`
 
   CREATE TABLE IF NOT EXISTS purchased_properties (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
     title TEXT DEFAULT '',
     property_type TEXT NOT NULL DEFAULT 'জমি',
     district TEXT NOT NULL,
@@ -79,7 +100,25 @@ db.exec(`
   );
 `);
 
-const defaultSettings = {
+function ensureColumn(table, column, definition) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
+// Migrate existing databases cleanly and remove all demo data so every user starts fresh
+ensureColumn('buyers', 'user_id', 'INTEGER REFERENCES users(id) ON DELETE CASCADE');
+ensureColumn('sellers', 'user_id', 'INTEGER REFERENCES users(id) ON DELETE CASCADE');
+ensureColumn('purchased_properties', 'user_id', 'INTEGER REFERENCES users(id) ON DELETE CASCADE');
+
+db.exec(`
+  DELETE FROM buyers WHERE is_demo = 1;
+  DELETE FROM sellers WHERE is_demo = 1;
+  DELETE FROM purchased_properties WHERE is_demo = 1;
+`);
+
+export const DEFAULT_USER_SETTINGS = {
   app_title: 'ভূমি ও প্রপার্টি নোটবুক',
   app_subtitle: 'ক্রেতা, বিক্রেতা ও ক্রয়কৃত সম্পত্তির স্মার্ট হিসাব',
   owner_name: 'প্রপার্টি কনসালটেন্ট',
@@ -87,198 +126,152 @@ const defaultSettings = {
   pin_code: '',
 };
 
-const insertSettingStmt = db.prepare(
-  'INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)'
-);
-for (const [k, v] of Object.entries(defaultSettings)) {
-  insertSettingStmt.run(k, v);
+const BN_TO_EN = {
+  '০': '0',
+  '১': '1',
+  '২': '2',
+  '৩': '3',
+  '৪': '4',
+  '৫': '5',
+  '৬': '6',
+  '৭': '7',
+  '৮': '8',
+  '৯': '9',
+};
+
+export function normalizeIdentifier(input) {
+  return String(input ?? '')
+    .replace(/[০-৯]/g, (d) => BN_TO_EN[d] || d)
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, '');
 }
 
-export function getAllSettings() {
-  const rows = db.prepare('SELECT key, value FROM settings').all();
-  const result = { ...defaultSettings };
+export function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+export function verifyPassword(password, storedHash) {
+  if (!storedHash || !storedHash.includes(':')) return false;
+  const [salt, keyHex] = storedHash.split(':');
+  const derived = crypto.scryptSync(String(password), salt, 64);
+  const keyBuf = Buffer.from(keyHex, 'hex');
+  if (derived.length !== keyBuf.length) return false;
+  return crypto.timingSafeEqual(derived, keyBuf);
+}
+
+export function createUser({ identifier, display_name, phone = '', password }) {
+  const username = normalizeIdentifier(identifier);
+  if (!username || username.length < 3) {
+    throw new Error('মোবাইল নম্বর বা ইউজারনেম কমপক্ষে ৩ অক্ষরের হতে হবে।');
+  }
+  if (!display_name || !display_name.trim()) {
+    throw new Error('আপনার নাম বা প্রতিষ্ঠানের নাম লিখুন।');
+  }
+  if (!password || String(password).length < 4) {
+    throw new Error('পাসওয়ার্ড কমপক্ষে ৪ অক্ষরের হতে হবে।');
+  }
+
+  const existing = db.prepare('SELECT id FROM users WHERE username = ?').get(username);
+  if (existing) {
+    throw new Error('এই মোবাইল নম্বর বা ইউজারনেম দিয়ে আগেই অ্যাকাউন্ট খোলা আছে। অনুগ্রহ করে লগইন করুন।');
+  }
+
+  const now = new Date().toISOString();
+  const passwordHash = hashPassword(password);
+  const cleanPhone = (phone || '').trim() || (/^[0-9+\-]+$/.test(username) ? username : '');
+
+  const info = db
+    .prepare(
+      'INSERT INTO users (username, display_name, phone, password_hash, created_at) VALUES (?, ?, ?, ?, ?)'
+    )
+    .run(username, display_name.trim(), cleanPhone, passwordHash, now);
+
+  const userId = Number(info.lastInsertRowid);
+  updateUserSettings(userId, {
+    app_title: DEFAULT_USER_SETTINGS.app_title,
+    app_subtitle: DEFAULT_USER_SETTINGS.app_subtitle,
+    owner_name: display_name.trim(),
+    owner_phone: cleanPhone,
+    pin_code: '',
+  });
+
+  return getUserById(userId);
+}
+
+export function getUserById(id) {
+  return db
+    .prepare('SELECT id, username, display_name, phone, created_at FROM users WHERE id = ?')
+    .get(id);
+}
+
+export function authenticateUser(identifier, password) {
+  const username = normalizeIdentifier(identifier);
+  if (!username || !password) return null;
+  const user = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
+  if (!user) return null;
+  if (!verifyPassword(password, user.password_hash)) return null;
+  return {
+    id: user.id,
+    username: user.username,
+    display_name: user.display_name,
+    phone: user.phone,
+    created_at: user.created_at,
+  };
+}
+
+export function createSession(userId) {
+  const token = crypto.randomBytes(32).toString('hex');
+  const now = new Date().toISOString();
+  db.prepare('INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)').run(
+    token,
+    userId,
+    now
+  );
+  return token;
+}
+
+export function getUserBySession(token) {
+  if (!token) return null;
+  const row = db
+    .prepare(`
+      SELECT u.id, u.username, u.display_name, u.phone, u.created_at
+      FROM sessions s
+      JOIN users u ON u.id = s.user_id
+      WHERE s.token = ?
+    `)
+    .get(token);
+  return row || null;
+}
+
+export function deleteSession(token) {
+  if (!token) return;
+  db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+}
+
+export function getUserSettings(userId) {
+  const rows = db
+    .prepare('SELECT key, value FROM user_settings WHERE user_id = ?')
+    .all(userId);
+  const result = { ...DEFAULT_USER_SETTINGS };
   for (const row of rows) {
     result[row.key] = row.value;
   }
   return result;
 }
 
-export function updateSettings(updates) {
-  const stmt = db.prepare(
-    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
-  );
+export function updateUserSettings(userId, updates) {
+  const stmt = db.prepare(`
+    INSERT INTO user_settings (user_id, key, value)
+    VALUES (?, ?, ?)
+    ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value
+  `);
   for (const [key, value] of Object.entries(updates)) {
-    if (key in defaultSettings) {
-      stmt.run(key, String(value ?? ''));
+    if (key in DEFAULT_USER_SETTINGS) {
+      stmt.run(userId, key, String(value ?? ''));
     }
   }
-  return getAllSettings();
-}
-
-export function seedDemoDataIfEmpty() {
-  const buyerCount = db.prepare('SELECT COUNT(*) as cnt FROM buyers').get().cnt;
-  const sellerCount = db.prepare('SELECT COUNT(*) as cnt FROM sellers').get().cnt;
-  const purchasedCount = db.prepare('SELECT COUNT(*) as cnt FROM purchased_properties').get().cnt;
-
-  if (buyerCount > 0 || sellerCount > 0 || purchasedCount > 0) {
-    return { seeded: false };
-  }
-
-  return insertDemoData();
-}
-
-export function insertDemoData() {
-  const now = new Date().toISOString();
-
-  const insertBuyer = db.prepare(`
-    INSERT INTO buyers (name, phone, address, property_type, preferred_district, preferred_area, budget, photo_url, notes, is_demo, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, 1, ?, ?)
-  `);
-
-  insertBuyer.run(
-    'মোহাম্মদ রফিকুল ইসলাম',
-    '01711-223344',
-    'বাড়ি-১২, রোড-৪, মিরপুর-১০, ঢাকা',
-    'ফ্ল্যাট',
-    'ঢাকা',
-    'উত্তরা সেক্টর-১০',
-    8500000,
-    'দক্ষিণমুখী ৩ বেডরুমের ফ্ল্যাট খুঁজছেন, রেডি ফ্ল্যাট অগ্রাধিকার।',
-    now,
-    now
-  );
-  insertBuyer.run(
-    'সালমা আক্তার',
-    '01819-556677',
-    'কলেজ রোড, চাষাঢ়া, নারায়ণগঞ্জ',
-    'জমি',
-    'গাজীপুর',
-    'পূবাইল',
-    4500000,
-    '৫ কাঠা আবাসিক জমি প্রয়োজন, কাগজপত্র একদম ক্লিয়ার হতে হবে।',
-    now,
-    now
-  );
-  insertBuyer.run(
-    'তানভীর আহমেদ চৌধুরী',
-    '01912-889900',
-    'নাসিরাবাদ হাউজিং সোসাইটি, চট্টগ্রাম',
-    'জমি ও ফ্ল্যাট',
-    'ঢাকা',
-    'বসুন্ধরা আবাসিক এলাকা',
-    16000000,
-    'বিনিয়োগের জন্য বড় ফ্ল্যাট অথবা ৩ কাঠা প্লট নিতে আগ্রহী।',
-    now,
-    now
-  );
-
-  const insertSeller = db.prepare(`
-    INSERT INTO sellers (seller_name, seller_phone, seller_address, seller_photo_url, property_type, property_district, property_area, property_address, property_photos_json, asking_price, property_size, notes, is_demo, created_at, updated_at)
-    VALUES (?, ?, ?, '', ?, ?, ?, ?, '[]', ?, ?, ?, 1, ?, ?)
-  `);
-
-  insertSeller.run(
-    'হাজী আব্দুল করিম',
-    '01715-445566',
-    'সেক্টর-১১, উত্তরা, ঢাকা',
-    'ফ্ল্যাট',
-    'ঢাকা',
-    'উত্তরা সেক্টর-১০',
-    'রোড-৭, প্লট-২৪, সেক্টর-১০, উত্তরা',
-    8200000,
-    '১৫০০ বর্গফুট (৩ বেড + গ্যারেজ)',
-    'তৃতীয় তলা, লিফট ও জেনারেটর সুবিধা আছে। দাম কিছুটা আলোচনা সাপেক্ষ।',
-    now,
-    now
-  );
-  insertSeller.run(
-    'মোস্তাফিজুর রহমান',
-    '01670-112299',
-    'টঙ্গী স্টেশন রোড, গাজীপুর',
-    'জমি',
-    'গাজীপুর',
-    'পূবাইল',
-    'মিরের বাজার সংলগ্ন, পূবাইল, গাজীপুর',
-    4200000,
-    '৫ কাঠা (উঁচু ভিটা জমি)',
-    'রাস্তার সাথে ২০ ফিট ফ্রন্টেজ, সিএস ও আরএস পর্চা ঠিক আছে।',
-    now,
-    now
-  );
-  insertSeller.run(
-    'নাজমুল হুদা',
-    '01552-778899',
-    'পাঁচলাইশ, চট্টগ্রাম',
-    'জমি',
-    'চট্টগ্রাম',
-    'হালিশহর',
-    'ব্লক-বি, রোড-৩, হালিশহর আবাসিক এলাকা',
-    12500000,
-    '৪ কাঠা কর্নার প্লট',
-    'বাউন্ডারি ওয়াল করা, বিদ্যুৎ ও পানির লাইন সংযুক্ত।',
-    now,
-    now
-  );
-
-  const insertPurchased = db.prepare(`
-    INSERT INTO purchased_properties (title, property_type, district, area, address, house_number, deed_number, khatian_dag, purchase_date, purchase_price, property_size, photos_json, notes, is_demo, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, 1, ?, ?)
-  `);
-
-  insertPurchased.run(
-    'মিরপুর-১২ আবাসিক ফ্ল্যাট',
-    'ফ্ল্যাট',
-    'ঢাকা',
-    'মিরপুর-১২',
-    'ব্লক-ডি, রোড-৬, পল্লবী, মিরপুর-১২',
-    'বাড়ি-১৮/এ (ফ্ল্যাট ৪বি)',
-    'দলিল নং-৪৮২৯/২০২৩',
-    'আরএস খতিয়ান-৪১২, দাগ-৯০৮',
-    '2023-11-15',
-    6800000,
-    '১২৮০ বর্গফুট',
-    'সাব-রেজিস্ট্রি অফিস মিরপুর। মূল দলিল ও নামজারি কপি আলমারির ২য় তাকে।',
-    now,
-    now
-  );
-  insertPurchased.run(
-    'উত্তরা দক্ষিণখান জমি',
-    'জমি',
-    'ঢাকা',
-    'দক্ষিণখান',
-    'আশকোনা মেডিকেল রোড, দক্ষিণখান',
-    'প্লট-৭৪',
-    'দলিল নং-৭১৯২/২০২৪',
-    'বিএস খতিয়ান-৮০৫, দাগ-১২৪৪',
-    '2024-06-20',
-    5400000,
-    '৩.৫ কাঠা',
-    'বাউন্ডারি করা আছে। খাজনা ২০২৫ পর্যন্ত পরিশোধিত।',
-    now,
-    now
-  );
-  insertPurchased.run(
-    'পূবাইল বাগানবাড়ি প্লট',
-    'জমি',
-    'গাজীপুর',
-    'পূবাইল',
-    'হারবাইদ, পূবাইল, গাজীপুর সদর',
-    'হোল্ডিং-১০৫',
-    'দলিল নং-২৩১০/২০২৫',
-    'আরএস খতিয়ান-২১৭, দাগ-৫৫১',
-    '2025-02-10',
-    3600000,
-    '৬ কাঠা',
-    'পূবাইল সাব-রেজিস্ট্রি অফিস থেকে দলিল সংগ্রহ করতে হবে।',
-    now,
-    now
-  );
-
-  return { seeded: true };
-}
-
-export function clearDemoData() {
-  db.prepare('DELETE FROM buyers WHERE is_demo = 1').run();
-  db.prepare('DELETE FROM sellers WHERE is_demo = 1').run();
-  db.prepare('DELETE FROM purchased_properties WHERE is_demo = 1').run();
+  return getUserSettings(userId);
 }

@@ -282,8 +282,11 @@ export default function BuyersView({
       {filtered.length === 0 ? (
         <div className="empty-state">
           <User size={40} />
-          <h4>কোনো ক্রেতা পাওয়া যায়নি</h4>
-          <p>সার্চ পরিবর্তন করুন অথবা নতুন ক্রেতা যোগ করুন।</p>
+          <h4>{buyers.length === 0 ? 'এখনো কোনো ক্রেতা যোগ করা হয়নি' : 'কোনো ক্রেতা পাওয়া যায়নি'}</h4>
+          <p>{buyers.length === 0 ? 'আপনার প্রথম ক্রেতার তথ্য যোগ করে নোটবুক শুরু করুন।' : 'সার্চ পরিবর্তন করুন অথবা নতুন ক্রেতা যোগ করুন।'}</p>
+          <button type="button" className="btn btn-primary empty-cta-btn" onClick={onAdd}>
+            <Plus size={18} /> নতুন ক্রেতা যোগ করুন
+          </button>
         </div>
       ) : (
         <div className="cards-grid">

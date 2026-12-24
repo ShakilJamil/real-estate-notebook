@@ -11,9 +11,13 @@ import {
   X,
   Loader2,
   Smartphone,
+  Plus,
+  LogOut,
+  UserPlus,
 } from 'lucide-react';
-import { api, getStoredPin, setStoredPin } from './utils/api.js';
+import { api, getAuthToken, setAuthToken, getStoredPin, setStoredPin } from './utils/api.js';
 import { toBanglaDigits } from './utils/formatters.js';
+import AuthView from './components/AuthView.jsx';
 import DashboardView from './components/DashboardView.jsx';
 import BuyersView, { BuyerFormModal } from './components/BuyersView.jsx';
 import SellersView, { SellerFormModal } from './components/SellersView.jsx';
@@ -25,11 +29,13 @@ import SettingsModal from './components/SettingsModal.jsx';
 export default function App() {
   const [activeTab, setActiveTab] = useState('dashboard');
   const [loading, setLoading] = useState(true);
-  const [authRequired, setAuthRequired] = useState(false);
+  const [loginRequired, setLoginRequired] = useState(false);
+  const [pinRequired, setPinRequired] = useState(false);
   const [authMeta, setAuthMeta] = useState({ app_title: 'ভূমি ও প্রপার্টি নোটবুক', app_subtitle: '' });
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
 
+  const [currentUser, setCurrentUser] = useState(null);
   const [settings, setSettings] = useState({
     app_title: 'ভূমি ও প্রপার্টি নোটবুক',
     app_subtitle: 'ক্রেতা, বিক্রেতা ও ক্রয়কৃত সম্পত্তির স্মার্ট হিসাব',
@@ -44,6 +50,7 @@ export default function App() {
   const [globalQuery, setGlobalQuery] = useState('');
   const [purchasedDistrict, setPurchasedDistrict] = useState('');
   const [formModal, setFormModal] = useState(null); // { kind: 'buyer'|'seller'|'purchased', initial: obj|null }
+  const [showQuickAddMenu, setShowQuickAddMenu] = useState(false);
   const [detailEntry, setDetailEntry] = useState(null); // { kind, data }
   const [showSettings, setShowSettings] = useState(false);
   const [installPrompt, setInstallPrompt] = useState(null);
@@ -53,24 +60,43 @@ export default function App() {
   async function loadAllData() {
     setLoading(true);
     try {
-      const status = await api.getAuthStatus();
-      setAuthMeta(status);
-      if (status.has_pin && !getStoredPin()) {
-        setAuthRequired(true);
+      const token = getAuthToken();
+      if (!token) {
+        setLoginRequired(true);
+        setPinRequired(false);
         setLoading(false);
         return;
       }
+
+      const me = await api.getMe();
+      setCurrentUser(me.user);
+      setAuthMeta({ app_title: me.app_title, app_subtitle: me.app_subtitle });
+      setLoginRequired(false);
+
+      if (me.has_pin && !getStoredPin()) {
+        setPinRequired(true);
+        setLoading(false);
+        return;
+      }
+
       const data = await api.bootstrap();
+      setCurrentUser(data.user);
       setSettings(data.settings);
       setBuyers(data.buyers);
       setSellers(data.sellers);
       setPurchased(data.purchased);
-      setAuthRequired(false);
+      setPinRequired(false);
       document.title = data.settings.app_title || 'ভূমি ও প্রপার্টি নোটবুক';
     } catch (err) {
-      if (err.status === 401) {
+      if (err.code === 'PIN_REQUIRED') {
         setStoredPin('');
-        setAuthRequired(true);
+        setPinRequired(true);
+      } else if (err.status === 401 || err.code === 'AUTH_REQUIRED') {
+        setAuthToken('');
+        setStoredPin('');
+        setCurrentUser(null);
+        setLoginRequired(true);
+        setPinRequired(false);
       } else {
         console.error(err);
       }
@@ -101,7 +127,6 @@ export default function App() {
   useEffect(() => {
     function handleClickOutside(e) {
       if (searchContainerRef.current && !searchContainerRef.current.contains(e.target)) {
-        // Keep query or close? We clear dropdown when clicking outside only if user clicks outside search box
         if (globalQuery) setGlobalQuery('');
       }
     }
@@ -119,6 +144,35 @@ export default function App() {
       await loadAllData();
     } catch (err) {
       setPinError(err.message);
+    }
+  }
+
+  async function handleLogout() {
+    try {
+      await api.logout();
+    } catch {
+      // Ignore logout network error
+    }
+    setAuthToken('');
+    setStoredPin('');
+    setCurrentUser(null);
+    setBuyers([]);
+    setSellers([]);
+    setPurchased([]);
+    setShowSettings(false);
+    setLoginRequired(true);
+    setPinRequired(false);
+  }
+
+  function handlePrimaryAddClick() {
+    if (activeTab === 'buyers') {
+      setFormModal({ kind: 'buyer', initial: null });
+    } else if (activeTab === 'sellers') {
+      setFormModal({ kind: 'seller', initial: null });
+    } else if (activeTab === 'purchased') {
+      setFormModal({ kind: 'purchased', initial: null });
+    } else {
+      setShowQuickAddMenu(true);
     }
   }
 
@@ -198,7 +252,11 @@ export default function App() {
     );
   }
 
-  if (authRequired) {
+  if (loginRequired) {
+    return <AuthView onAuthenticated={loadAllData} />;
+  }
+
+  if (pinRequired) {
     return (
       <div className="fullscreen-center pin-screen">
         <form className="pin-card" onSubmit={handlePinSubmit}>
@@ -218,6 +276,9 @@ export default function App() {
           {pinError && <span className="error-text">{pinError}</span>}
           <button type="submit" className="btn btn-primary full-width">
             আনলক করুন
+          </button>
+          <button type="button" className="btn btn-secondary full-width" onClick={handleLogout}>
+            <LogOut size={15} /> অন্য অ্যাকাউন্টে লগইন করুন
           </button>
         </form>
       </div>
@@ -241,7 +302,7 @@ export default function App() {
           </div>
           <div>
             <h1>{settings.app_title}</h1>
-            <small>{settings.owner_name}</small>
+            <small>{settings.owner_name || currentUser?.display_name}</small>
           </div>
         </div>
 
@@ -266,6 +327,14 @@ export default function App() {
         </nav>
 
         <div className="sidebar-footer">
+          <div className="sidebar-user-chip">
+            <span className="user-dot" />
+            <div>
+              <strong>{currentUser?.display_name}</strong>
+              <small>{currentUser?.username}</small>
+            </div>
+          </div>
+
           {installPrompt && (
             <button
               type="button"
@@ -284,12 +353,20 @@ export default function App() {
             <Settings size={18} />
             <span>সেটিংস ও ব্যাকআপ</span>
           </button>
+          <button
+            type="button"
+            className="nav-btn logout-nav-btn"
+            onClick={handleLogout}
+          >
+            <LogOut size={18} />
+            <span>লগআউট</span>
+          </button>
         </div>
       </aside>
 
       {/* Main Content Area */}
       <div className="main-column">
-        {/* Top Bar with Overall Global Search */}
+        {/* Top Bar with Overall Global Search & Prominent Add Button */}
         <header className="top-header">
           <div className="mobile-brand">
             <Building size={20} className="emerald-text" />
@@ -326,14 +403,25 @@ export default function App() {
             />
           </div>
 
-          <button
-            type="button"
-            className="icon-btn header-settings-btn"
-            onClick={() => setShowSettings(true)}
-            title="সেটিংস ও ব্যাকআপ"
-          >
-            <Settings size={20} />
-          </button>
+          <div className="header-right-actions">
+            <button
+              type="button"
+              className="btn btn-primary header-add-btn"
+              onClick={handlePrimaryAddClick}
+            >
+              <Plus size={18} />
+              <span>নতুন যোগ</span>
+            </button>
+
+            <button
+              type="button"
+              className="icon-btn header-settings-btn"
+              onClick={() => setShowSettings(true)}
+              title="সেটিংস, অ্যাকাউন্ট ও ব্যাকআপ"
+            >
+              <Settings size={20} />
+            </button>
+          </div>
         </header>
 
         <main className="page-content">
@@ -383,6 +471,17 @@ export default function App() {
         </main>
       </div>
 
+      {/* Always-accessible Floating Add Button */}
+      <button
+        type="button"
+        className="floating-add-btn"
+        onClick={() => setShowQuickAddMenu(true)}
+        title="নতুন ক্রেতা, বিক্রেতা বা সম্পত্তি যোগ করুন"
+      >
+        <Plus size={22} />
+        <span>যোগ করুন</span>
+      </button>
+
       {/* Mobile Bottom Navigation */}
       <nav className="mobile-bottom-nav">
         {navItems.map((item) => {
@@ -400,6 +499,66 @@ export default function App() {
           );
         })}
       </nav>
+
+      {/* Quick Add Category Chooser Modal */}
+      {showQuickAddMenu && (
+        <div className="modal-backdrop" onClick={() => setShowQuickAddMenu(false)}>
+          <div className="modal-card quick-add-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>আপনি কী যোগ করতে চান?</h3>
+              <button type="button" className="icon-btn" onClick={() => setShowQuickAddMenu(false)}>
+                <X size={20} />
+              </button>
+            </div>
+            <div className="modal-body quick-add-grid">
+              <button
+                type="button"
+                className="quick-add-option buyer"
+                onClick={() => {
+                  setShowQuickAddMenu(false);
+                  setFormModal({ kind: 'buyer', initial: null });
+                }}
+              >
+                <div className="qa-icon"><UserPlus size={24} /></div>
+                <div>
+                  <strong>নতুন ক্রেতা যোগ করুন</strong>
+                  <small>যারা জমি বা ফ্ল্যাট কিনতে চান (ছবি, ফোন, বাজেট ও পছন্দের এলাকা)</small>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                className="quick-add-option seller"
+                onClick={() => {
+                  setShowQuickAddMenu(false);
+                  setFormModal({ kind: 'seller', initial: null });
+                }}
+              >
+                <div className="qa-icon"><Store size={24} /></div>
+                <div>
+                  <strong>নতুন বিক্রেতা যোগ করুন</strong>
+                  <small>যারা জমি বা ফ্ল্যাট বিক্রি করবেন (বিক্রেতা ও জমির ছবি, দাম ও ঠিকানা)</small>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                className="quick-add-option purchased"
+                onClick={() => {
+                  setShowQuickAddMenu(false);
+                  setFormModal({ kind: 'purchased', initial: null });
+                }}
+              >
+                <div className="qa-icon"><Landmark size={24} /></div>
+                <div>
+                  <strong>ক্রয়কৃত জমি / ফ্ল্যাট যোগ করুন</strong>
+                  <small>আপনার কেনা সম্পত্তি (জেলা, এলাকা, বাড়ি নং ও দলিল নম্বরসহ)</small>
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Add/Edit Modals */}
       {formModal?.kind === 'buyer' && (
@@ -439,19 +598,23 @@ export default function App() {
       {/* Settings & Backup Modal */}
       {showSettings && (
         <SettingsModal
+          user={currentUser}
           settings={settings}
           canInstall={Boolean(installPrompt)}
           onInstallApp={handleInstallApp}
+          onLogout={handleLogout}
           onClose={() => setShowSettings(false)}
           onSettingsUpdated={(updated) => {
             setSettings(updated);
             document.title = updated.app_title || 'ভূমি ও প্রপার্টি নোটবুক';
           }}
           onDataReplaced={(data) => {
+            if (data.user) setCurrentUser(data.user);
             setSettings(data.settings);
             setBuyers(data.buyers);
             setSellers(data.sellers);
             setPurchased(data.purchased);
+            document.title = data.settings.app_title || 'ভূমি ও প্রপার্টি নোটবুক';
           }}
         />
       )}

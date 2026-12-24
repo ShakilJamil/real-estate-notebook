@@ -316,8 +316,11 @@ export default function SellersView({
       {filtered.length === 0 ? (
         <div className="empty-state">
           <ImageIcon size={40} />
-          <h4>কোনো বিক্রেতা পাওয়া যায়নি</h4>
-          <p>সার্চ পরিবর্তন করুন অথবা নতুন বিক্রেতা যোগ করুন।</p>
+          <h4>{sellers.length === 0 ? 'এখনো কোনো বিক্রেতা যোগ করা হয়নি' : 'কোনো বিক্রেতা পাওয়া যায়নি'}</h4>
+          <p>{sellers.length === 0 ? 'আপনার প্রথম বিক্রেতা ও জমি/ফ্ল্যাটের তথ্য যোগ করুন।' : 'সার্চ পরিবর্তন করুন অথবা নতুন বিক্রেতা যোগ করুন।'}</p>
+          <button type="button" className="btn btn-primary empty-cta-btn" onClick={onAdd}>
+            <Plus size={18} /> নতুন বিক্রেতা যোগ করুন
+          </button>
         </div>
       ) : (
         <div className="cards-grid">
